@@ -7,35 +7,35 @@
 // Loads any kind of PNG and turns it into plain grayscale.
 image_u8_t *image_u8_read_png(const char *filepath)
 {
-    FILE *fp = fopen(filepath, "rb");
-    if (!fp) return NULL;
+    FILE *png_file = fopen(filepath, "rb");
+    if (!png_file) return NULL;
 
     png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
     if (!png) {
-        fclose(fp);
+        fclose(png_file);
         return NULL;
     }
 
     png_infop info = png_create_info_struct(png);
     if (!info) {
         png_destroy_read_struct(&png, NULL, NULL);
-        fclose(fp);
+        fclose(png_file);
         return NULL;
     }
 
     // volatile so we can still free these if libpng bails out.
-    image_u8_t *volatile img = NULL;
+    image_u8_t *volatile image = NULL;
     png_bytep *volatile rows = NULL;
 
     if (setjmp(png_jmpbuf(png))) {
         free(rows);
-        if (img) image_u8_destroy(img);
+        if (image) image_u8_destroy(image);
         png_destroy_read_struct(&png, &info, NULL);
-        fclose(fp);
+        fclose(png_file);
         return NULL;
     }
 
-    png_init_io(png, fp);
+    png_init_io(png, png_file);
     png_read_info(png, info);
 
     png_byte color_type = png_get_color_type(png, info);
@@ -54,34 +54,34 @@ image_u8_t *image_u8_read_png(const char *filepath)
 
     if (png_get_channels(png, info) != 1 || png_get_bit_depth(png, info) != 8) {
         png_destroy_read_struct(&png, &info, NULL);
-        fclose(fp);
+        fclose(png_file);
         return NULL;
     }
 
     int width = (int)png_get_image_width(png, info);
     int height = (int)png_get_image_height(png, info);
 
-    img = image_u8_create(width, height);
+    image = image_u8_create(width, height);
     rows = (png_bytep *)malloc(sizeof(png_bytep) * height);
-    if (!img || !rows) {
+    if (!image || !rows) {
         free(rows);
-        if (img) image_u8_destroy(img);
+        if (image) image_u8_destroy(image);
         png_destroy_read_struct(&png, &info, NULL);
-        fclose(fp);
+        fclose(png_file);
         return NULL;
     }
 
-    for (int y = 0; y < height; ++y) {
-        rows[y] = img->buf + (size_t)y * img->stride;
+    for (int row = 0; row < height; ++row) {
+        rows[row] = image->buf + (size_t)row * image->stride;
     }
 
     png_read_image(png, rows);
     png_read_end(png, NULL);
 
-    image_u8_t *result = img;
+    image_u8_t *result = image;
     free(rows);
     png_destroy_read_struct(&png, &info, NULL);
-    fclose(fp);
+    fclose(png_file);
 
     return result;
 }

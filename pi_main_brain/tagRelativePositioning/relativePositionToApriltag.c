@@ -13,7 +13,7 @@
 
 #define MAX_IDS 64
 
-static void usage(const char *prog) {
+static void usage(const char *program_name) {
 	printf("Usage: %s [options] <image.png>\n"
 	       "\n"
 	       "Camera (defaults: Pi Camera Module 3 datasheet values scaled to the image size;\n"
@@ -43,21 +43,21 @@ static void usage(const char *prog) {
 	       "\n"
 	       "A result marked AMBIGUOUS (no prior given) may be the mirror image of the\n"
 	       "true pose: distance is reliable, sideways position and yaw are not.\n",
-	       prog);
+	       program_name);
 }
 
-static int parse_ids(const char *s, int *ids) {
-	int n = 0;
-	char *copy = strdup(s);
-	for (char *tok = strtok(copy, ","); tok && n < MAX_IDS; tok = strtok(NULL, ",")) {
-		ids[n++] = atoi(tok);
+static int parse_ids(const char *id_list, int *ids) {
+	int id_count = 0;
+	char *list_copy = strdup(id_list);
+	for (char *token = strtok(list_copy, ","); token && id_count < MAX_IDS; token = strtok(NULL, ",")) {
+		ids[id_count++] = atoi(token);
 	}
-	free(copy);
-	return n;
+	free(list_copy);
+	return id_count;
 }
 
 int main(int argc, char **argv) {
-	double fx = 0, fy = 0, cx = -1, cy = -1;
+	double focal_x_px = 0, focal_y_px = 0, center_x_px = -1, center_y_px = -1;
 	double tagsize = (9.0 - 2.0) / 9.0 * 0.10;
 	int ids[MAX_IDS];
 	int num_ids = 0;
@@ -69,7 +69,7 @@ int main(int argc, char **argv) {
 	int have_prior = 0;
 	tag_yaw_prior_t prior = { .yaw_deg = 0.0, .tol_deg = 5.0 };
 
-	static struct option opts[] = {
+	static struct option options[] = {
 		{ "fx", required_argument, 0, 1 },
 		{ "fy", required_argument, 0, 2 },
 		{ "cx", required_argument, 0, 3 },
@@ -87,13 +87,13 @@ int main(int argc, char **argv) {
 		{ 0, 0, 0, 0 }
 	};
 
-	int c;
-	while ((c = getopt_long(argc, argv, "h", opts, NULL)) != -1) {
-		switch (c) {
-		case 1: fx = atof(optarg); break;
-		case 2: fy = atof(optarg); break;
-		case 3: cx = atof(optarg); break;
-		case 4: cy = atof(optarg); break;
+	int option;
+	while ((option = getopt_long(argc, argv, "h", options, NULL)) != -1) {
+		switch (option) {
+		case 1: focal_x_px = atof(optarg); break;
+		case 2: focal_y_px = atof(optarg); break;
+		case 3: center_x_px = atof(optarg); break;
+		case 4: center_y_px = atof(optarg); break;
 		case 5: tagsize = atof(optarg); break;
 		case 6: num_ids = parse_ids(optarg, ids); break;
 		case 7: min_margin = atof(optarg); break;
@@ -117,17 +117,17 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 
-	image_u8_t *im = image_u8_read_png(argv[optind]);
-	if (im == NULL) {
+	image_u8_t *image = image_u8_read_png(argv[optind]);
+	if (image == NULL) {
 		fprintf(stderr, "Failed to load png image: %s\n", argv[optind]);
 		return 1;
 	}
 
-	tag_camera_params_t cam = tag_camera_params_module3(im->width, im->height, tagsize);
-	if (fx > 0) cam.fx = fx;
-	if (fy > 0) cam.fy = fy; else if (fx > 0) cam.fy = fx;
-	if (cx >= 0) cam.cx = cx;
-	if (cy >= 0) cam.cy = cy;
+	tag_camera_params_t camera = tag_camera_params_module3(image->width, image->height, tagsize);
+	if (focal_x_px > 0) camera.fx = focal_x_px;
+	if (focal_y_px > 0) camera.fy = focal_y_px; else if (focal_x_px > 0) camera.fy = focal_x_px;
+	if (center_x_px >= 0) camera.cx = center_x_px;
+	if (center_y_px >= 0) camera.cy = center_y_px;
 
 	tag_filter_t filter = {
 		.max_hamming = max_hamming,
@@ -136,48 +136,48 @@ int main(int argc, char **argv) {
 		.num_allowed_ids = num_ids,
 	};
 
-	apriltag_detector_t *td = apriltag_detector_create();
-	apriltag_family_t *tf = tag25h9_create();
-	apriltag_detector_add_family_bits(td, tf, max_hamming);
-	td->nthreads = threads;
-	td->quad_decimate = decimate;
+	apriltag_detector_t *detector = apriltag_detector_create();
+	apriltag_family_t *tag_family = tag25h9_create();
+	apriltag_detector_add_family_bits(detector, tag_family, max_hamming);
+	detector->nthreads = threads;
+	detector->quad_decimate = decimate;
 
-	zarray_t *detections = apriltag_detector_detect(td, im);
+	zarray_t *detections = apriltag_detector_detect(detector, image);
 
 	if (csv) printf("id,x,y,z,distance,yaw_deg,error,margin,ambiguous,yaw_from_prior\n");
 	int rejected = 0;
-	for (int i = 0; i < zarray_size(detections); i++) {
-		apriltag_detection_t *det;
-		zarray_get(detections, i, &det);
+	for (int detection_index = 0; detection_index < zarray_size(detections); detection_index++) {
+		apriltag_detection_t *detection;
+		zarray_get(detections, detection_index, &detection);
 
-		if (!tag_detection_is_valid(det, &filter)) {
+		if (!tag_detection_is_valid(detection, &filter)) {
 			rejected++;
 			continue;
 		}
 
-		tag_relative_pose_t p;
-		if (process_tag_pose(det, &cam, have_prior ? &prior : NULL, &p) != 0) {
+		tag_relative_pose_t pose;
+		if (process_tag_pose(detection, &camera, have_prior ? &prior : NULL, &pose) != 0) {
 			rejected++;
 			continue;
 		}
 
 		if (csv) {
 			printf("%d,%.4f,%.4f,%.4f,%.4f,%.2f,%.3e,%.1f,%d,%d\n",
-			       p.id, p.x, p.y, p.z, p.distance, p.yaw_deg, p.error, p.margin,
-			       p.ambiguous, p.yaw_from_prior);
+			       pose.id, pose.x, pose.y, pose.z, pose.distance, pose.yaw_deg,
+			       pose.error, pose.margin, pose.ambiguous, pose.yaw_from_prior);
 		} else {
 			printf("Tag %d: camera at [%.3f, %.3f, %.3f] m in tag frame, distance %.3f m, "
 			       "yaw %.1f deg, margin %.1f%s%s\n",
-			       p.id, p.x, p.y, p.z, p.distance, p.yaw_deg, p.margin,
-			       p.ambiguous && !have_prior ? ", AMBIGUOUS" : "",
-			       p.yaw_from_prior ? ", yaw from prior" : "");
+			       pose.id, pose.x, pose.y, pose.z, pose.distance, pose.yaw_deg, pose.margin,
+			       pose.ambiguous && !have_prior ? ", AMBIGUOUS" : "",
+			       pose.yaw_from_prior ? ", yaw from prior" : "");
 		}
 	}
 	if (rejected > 0) fprintf(stderr, "Rejected %d detection(s) by filter\n", rejected);
 
 	apriltag_detections_destroy(detections);
-	apriltag_detector_destroy(td);
-	tag25h9_destroy(tf);
-	image_u8_destroy(im);
+	apriltag_detector_destroy(detector);
+	tag25h9_destroy(tag_family);
+	image_u8_destroy(image);
 	return 0;
 }

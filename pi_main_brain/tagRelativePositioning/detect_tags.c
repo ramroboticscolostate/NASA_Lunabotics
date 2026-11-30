@@ -14,29 +14,30 @@ int main(int argc, char** argv){
 		return 1;
 	}
 
-	image_u8_t* im = image_u8_read_png(argv[1]);
+	image_u8_t* image = image_u8_read_png(argv[1]);
 
-	if (im == NULL) {
+	if (image == NULL) {
 		fprintf(stderr, "Failed to load png image: %s\n", argv[1]);
 		return 1;
 	}
 
-	apriltag_detector_t *td = apriltag_detector_create();
-	apriltag_family_t *tf = tag25h9_create();
-	apriltag_detector_add_family(td, tf);
-	td->nthreads = 4;
-	zarray_t *detections = apriltag_detector_detect(td, im);
+	apriltag_detector_t *detector = apriltag_detector_create();
+	apriltag_family_t *tag_family = tag25h9_create();
+	apriltag_detector_add_family(detector, tag_family);
+	detector->nthreads = 4;
+	zarray_t *detections = apriltag_detector_detect(detector, image);
 
-	for (int i = 0; i < zarray_size(detections); i++) {
-		apriltag_detection_t *det;
-		zarray_get(detections, i, &det);
+	for (int detection_index = 0; detection_index < zarray_size(detections); detection_index++) {
+		apriltag_detection_t *detection;
+		zarray_get(detections, detection_index, &detection);
 		printf("Tag id %d at (%.1f, %.1f) px, hamming %d, margin %.1f\n",
-		       det->id, det->c[0], det->c[1], det->hamming, det->decision_margin);
+		       detection->id, detection->c[0], detection->c[1],
+		       detection->hamming, detection->decision_margin);
 	}
 
 	apriltag_detections_destroy(detections);
-	apriltag_detector_destroy(td);
-	tag25h9_destroy(tf);
-	image_u8_destroy(im);
+	apriltag_detector_destroy(detector);
+	tag25h9_destroy(tag_family);
+	image_u8_destroy(image);
 	return 0;
 }

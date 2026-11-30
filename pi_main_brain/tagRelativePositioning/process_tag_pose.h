@@ -23,7 +23,7 @@ typedef struct {
 	int num_allowed_ids;
 } tag_filter_t;
 
-bool tag_detection_is_valid(const apriltag_detection_t *det, const tag_filter_t *filter);
+bool tag_detection_is_valid(const apriltag_detection_t *detection, const tag_filter_t *filter);
 
 // Where the camera is, measured from the tag.
 // Facing the tag: x is right, y is down, z goes into the tag,
@@ -53,7 +53,7 @@ typedef struct {
 #define TAG_MIN_PX_FOR_YAW 80.0
 
 // prior can be NULL. Returns 0 if it worked.
-int process_tag_pose(apriltag_detection_t *det, const tag_camera_params_t *cam,
+int process_tag_pose(apriltag_detection_t *detection, const tag_camera_params_t *camera,
                      const tag_yaw_prior_t *prior, tag_relative_pose_t *out);
 
 #endif
