@@ -1,10 +1,10 @@
 #include "image_u8_read_png.h"
 
 #include <png.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
+// Loads any kind of PNG and turns it into plain grayscale.
 image_u8_t *image_u8_read_png(const char *filepath)
 {
     FILE *fp = fopen(filepath, "rb");
@@ -23,7 +23,13 @@ image_u8_t *image_u8_read_png(const char *filepath)
         return NULL;
     }
 
+    // volatile so we can still free these if libpng bails out.
+    image_u8_t *volatile img = NULL;
+    png_bytep *volatile rows = NULL;
+
     if (setjmp(png_jmpbuf(png))) {
+        free(rows);
+        if (img) image_u8_destroy(img);
         png_destroy_read_struct(&png, &info, NULL);
         fclose(fp);
         return NULL;
@@ -37,42 +43,45 @@ image_u8_t *image_u8_read_png(const char *filepath)
 
     if (bit_depth == 16) png_set_strip_16(png);
     if (color_type == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
-    if (color_type == PNG_COLOR_TYPE_RGB && bit_depth < 8) png_set_expand_gray_1_2_4_to_8(png);
-    if (png_get_valid(png, info, PNG_INFO_tRNS)) png_set_tRNS_to_alpha(png);
-
-    if (color_type == PNG_COLOR_TYPE_RGB || color_type == PNG_COLOR_TYPE_PALETTE) png_set_filler(png, 0xFF, PNG_FILLER_AFTER);
+    if (color_type == PNG_COLOR_TYPE_GRAY && bit_depth < 8) png_set_expand_gray_1_2_4_to_8(png);
+    if (color_type & PNG_COLOR_MASK_ALPHA) png_set_strip_alpha(png);
+    if (color_type == PNG_COLOR_TYPE_RGB || color_type == PNG_COLOR_TYPE_RGB_ALPHA ||
+        color_type == PNG_COLOR_TYPE_PALETTE) {
+        png_set_rgb_to_gray_fixed(png, 1, -1, -1);
+    }
 
     png_read_update_info(png, info);
 
+    if (png_get_channels(png, info) != 1 || png_get_bit_depth(png, info) != 8) {
+        png_destroy_read_struct(&png, &info, NULL);
+        fclose(fp);
+        return NULL;
+    }
+
     int width = (int)png_get_image_width(png, info);
     int height = (int)png_get_image_height(png, info);
-    size_t rowbytes = png_get_rowbytes(png, info);
-    unsigned bpp = png_get_channels(png, info) * png_get_bit_depth(png, info) / 8;
 
-    // Read the decoded PNG into a temporary buffer (may hold several
-    // channels per pixel).
-    uint8_t *raw = (uint8_t *)malloc(rowbytes * height);
-    png_bytep *rows = (png_bytep *)malloc(sizeof(png_bytep) * height);
+    img = image_u8_create(width, height);
+    rows = (png_bytep *)malloc(sizeof(png_bytep) * height);
+    if (!img || !rows) {
+        free(rows);
+        if (img) image_u8_destroy(img);
+        png_destroy_read_struct(&png, &info, NULL);
+        fclose(fp);
+        return NULL;
+    }
+
     for (int y = 0; y < height; ++y) {
-        rows[y] = (png_bytep)(raw + y * rowbytes);
+        rows[y] = img->buf + (size_t)y * img->stride;
     }
 
     png_read_image(png, rows);
+    png_read_end(png, NULL);
 
-    // The stock libapriltag image_u8_t has const width/height/stride, so it
-    // must be allocated by the library. Copy the first channel of each pixel
-    // into it as the gray value.
-    image_u8_t *img = image_u8_create(width, height);
-    for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x) {
-            img->buf[y * img->stride + x] = rows[y][x * bpp];
-        }
-    }
-
+    image_u8_t *result = img;
     free(rows);
-    free(raw);
     png_destroy_read_struct(&png, &info, NULL);
     fclose(fp);
 
-    return img;
+    return result;
 }

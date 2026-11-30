@@ -1,15 +1,12 @@
-# Build for Raspberry Pi 4B (64-bit Raspberry Pi OS) or Ubuntu/WSL2.
-# Needs: sudo apt install build-essential pkg-config cmake git libpng-dev
-# plus AprilTag built from source into ~/.local (see README.md). The apt
-# package libapriltag-dev hides the matd_* functions the pose code uses.
+# Works on the Pi and in WSL. See README.md for setup.
 
-# Prefer the source-built AprilTag in ~/.local over any system copy.
+# Use our own AprilTag build, not the apt one.
 PKG_CONFIG := PKG_CONFIG_PATH=$(HOME)/.local/lib/pkgconfig:$(PKG_CONFIG_PATH) pkg-config
 
 CC ?= gcc
 CFLAGS ?= -O3 -Wall -Wextra
 
-# Tune for the Pi 4B CPU when building on the Pi itself.
+# Faster code on the Pi 4B.
 ifeq ($(shell uname -m),aarch64)
 CFLAGS += -mcpu=cortex-a72
 endif
@@ -28,7 +25,10 @@ relativePositionToApriltag: relativePositionToApriltag.c process_tag_pose.c $(CO
 detect_tags: detect_tags.c $(COMMON) image_u8_read_png.h
 	$(CC) $(CFLAGS) $(APRILTAG_CFLAGS) -o $@ detect_tags.c $(COMMON) $(LDLIBS)
 
+test: relativePositionToApriltag
+	python3 tests/synthetic_pose_test.py
+
 clean:
 	rm -f relativePositionToApriltag detect_tags
 
-.PHONY: all clean
+.PHONY: all test clean

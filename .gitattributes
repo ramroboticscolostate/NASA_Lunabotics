@@ -5,3 +5,7 @@
 
 # Binary image files
 *.png binary
+
+# Build and test scripts run on Linux (Pi, WSL)
+Makefile text eol=lf
+*.py text eol=lf
